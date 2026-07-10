@@ -1,5 +1,23 @@
 # Deployment Guide — FOTA Visitation System
 
+## Table of Contents
+
+1. [Prerequisites](#1-prerequisites)
+2. [Cloning & Installing](#2-cloning--installing)
+3. [Environment Configuration](#3-environment-configuration)
+4. [Database Setup](#4-database-setup)
+5. [Building Frontend Assets](#5-building-frontend-assets)
+6. [Queue Worker (Supervisor)](#6-queue-worker-supervisor)
+7. [Scheduler (Cron)](#7-scheduler-cron)
+8. [Storage & Permissions](#8-storage--permissions)
+9. [Web Server](#9-web-server)
+10. [Post-Deploy Smoke Test](#10-post-deploy-smoke-test)
+11. [Backups](#11-backups)
+12. [Future Extension Points](#12-future-extension-points)
+13. [Security Hardening Checklist](#13-security-hardening-checklist)
+14. [Environment Variable Reference](#14-environment-variable-reference)
+15. [Troubleshooting](#15-troubleshooting)
+
 ## 1. Prerequisites
 
 - PHP 8.3+ with extensions: `pdo_mysql`, `mbstring`, `gd` or `imagick` (for dompdf), `sqlite3` (dev/test only)
@@ -179,3 +197,54 @@ Point your Nginx/Apache document root at `public/`, following standard Laravel v
 
 - **Twilio SMS sending** (currently logged only, not sent): hook into `app/Http/Controllers/Officer/OutreachLogController.php` and `app/Http/Controllers/Admin/OutreachLogController.php` where `sms_content` is saved — the `outreach_logs.sms_provider_message_id` column already exists, unused, ready to store the Twilio message SID once wired up.
 - **PWA / offline support for officers in the field**: add a service worker and `public/manifest.json`, registered from `resources/views/layouts/app.blade.php`.
+
+## 13. Security Hardening Checklist
+
+- [ ] `APP_ENV=production` and `APP_DEBUG=false` — never expose stack traces to end users.
+- [ ] `APP_URL` set to the real HTTPS domain; force HTTPS at the web server/load balancer level.
+- [ ] `SESSION_SECURE_COOKIE=true` once served over HTTPS.
+- [ ] Database user is least-privilege (SELECT/INSERT/UPDATE/DELETE only, no DDL) — see §3.
+- [ ] `.env` is not web-readable and not committed (confirm `.gitignore` still excludes it — it does by default).
+- [ ] Seeded demo accounts (`admin@fota.church` / `password`, etc.) — either not seeded in production at all, or their passwords changed immediately after first login.
+- [ ] `php artisan config:cache`, `route:cache`, and `view:cache` run after every deploy for both performance and to catch config errors before they hit users.
+- [ ] Regular `composer audit` / `npm audit` in CI or before each deploy to catch known-vulnerable dependencies.
+- [ ] Backups (§11) are tested with an actual restore at least once, not just taken on faith.
+
+## 14. Environment Variable Reference
+
+| Variable | Required | Notes |
+|---|---|---|
+| `APP_NAME` | Yes | Shown in email subjects, page titles |
+| `APP_ENV` | Yes | `production` in production |
+| `APP_KEY` | Yes | Generated via `php artisan key:generate` — never share/commit this |
+| `APP_DEBUG` | Yes | Must be `false` in production |
+| `APP_URL` | Yes | Full HTTPS URL, used in generated links (e.g. mail button URLs) |
+| `DB_CONNECTION` | Yes | `mysql` |
+| `DB_HOST` / `DB_PORT` | Yes | — |
+| `DB_DATABASE` | Yes | Dedicated database, not shared with other apps |
+| `DB_USERNAME` / `DB_PASSWORD` | Yes | Least-privilege user — see §3 |
+| `QUEUE_CONNECTION` | Yes | `database` — no Redis needed |
+| `MAIL_MAILER` | Yes | `log` locally; `smtp`/`mailgun`/`ses` in production |
+| `MAIL_HOST` / `MAIL_PORT` / `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_ENCRYPTION` | If `MAIL_MAILER=smtp` | — |
+| `MAILGUN_DOMAIN` / `MAILGUN_SECRET` | If `MAIL_MAILER=mailgun` | — |
+| `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | Yes | Sender identity on all outgoing mail |
+| `FOTA_OFFICE_EMAILS` | Yes | Comma-separated; recipients for escalation + weekly/monthly/yearly summaries |
+| `SESSION_DRIVER` | Yes | `database` (default) |
+| `SESSION_SECURE_COOKIE` | Recommended | `true` once on HTTPS |
+| `FILESYSTEM_DISK` | Yes | `local` — exports are written under `storage/app/exports/` |
+
+## 15. Troubleshooting
+
+**"Vite manifest not found" on any page.** `npm run build` hasn't been run (or `public/build/` was deleted/not deployed). Run `npm run build` and confirm `public/build/manifest.json` exists.
+
+**Emails never arrive but no errors either.** Check `MAIL_MAILER` — if it's still `log`, mail is being written to `storage/logs/laravel.log`, not sent. This is the default until real SMTP/Mailgun credentials are configured (§3).
+
+**Scheduled jobs never run.** Confirm the crontab entry from §7 is actually installed for the correct user (`crontab -l -u www-data`), and that `php artisan schedule:list` shows all 5 jobs with sane "next due" times. `schedule:run` only *dispatches* jobs whose time has come — it must run every minute to have a chance of catching each one.
+
+**Queued mail sits in the `jobs` table and never sends.** The queue worker isn't running. Check `supervisorctl status` (§6) and `storage/logs/worker.log`. A one-off manual drain: `php artisan queue:work --once`.
+
+**PDF export fails or produces a blank page.** Usually a missing PHP extension (`gd` or `imagick`) or a Blade error inside `resources/views/exports/report.blade.php` — check `storage/logs/laravel.log` for the underlying exception; dompdf itself doesn't need a system binary (unlike wkhtmltopdf-based solutions).
+
+**Bulk visitor upload silently skips rows.** By design — rows with a phone number that already exists in `visitors` are skipped, not overwritten, and listed in the "Skipped" section of the import results. Rows failing validation (missing `first_name`/`last_name`/`phone`/`first_visit_date`) appear under "Failed validation" with the row number and reason.
+
+**`sqlite3` extension missing when running `php artisan test` locally.** The test suite uses an in-memory sqlite database (`phpunit.xml`) regardless of the app's production MySQL connection. Install the `sqlite3` PHP extension for your PHP version (e.g. `sudo apt install php8.3-sqlite3` on Debian/Ubuntu) and restart PHP-FPM/CLI.
