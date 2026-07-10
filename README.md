@@ -6,9 +6,9 @@
   <img src="https://img.shields.io/badge/license-proprietary-lightgrey" alt="License">
 </p>
 
-# FOTA Visitation & Follow-up Management System
+# Visitation & Follow-up Management System
 
-A Laravel application built for **Foundation of Truth Assembly (FOTA)** to manage church outreach to first-time visitors — from initial capture, through multi-channel follow-up (calls, texts, in-person visits), to a resolved status — with real-time reporting and fully automated reminder/escalation emails so no visitor falls through the cracks.
+A Laravel application built to manage church outreach to first-time visitors — from initial capture, through multi-channel follow-up (calls, texts, in-person visits), to a resolved status — with real-time reporting and fully automated reminder/escalation emails so no visitor falls through the cracks.
 
 ## Table of Contents
 
